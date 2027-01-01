@@ -26,56 +26,62 @@ def a4_template():
 
 @app.get('/')
 def index():
-    return '''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>EcoMetr — leaf fluctuating asymmetry biomonitoring</title>
-<style>
-body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;max-width:820px;margin:40px auto;padding:0 16px;line-height:1.55;color:#17201a}
-h1{margin-bottom:4px} h2{margin-top:32px} .lead{font-size:1.08rem;color:#33473a}
-.card{border:1px solid #cfd8d1;border-radius:12px;padding:16px 18px;margin:16px 0;background:#f7faf7}
-.video{aspect-ratio:16/9;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;border:2px dashed #8aa892;border-radius:12px;background:#eef4ef;color:#33473a;text-align:center;padding:20px}
-.video .play{font-size:2.2rem;line-height:1}
-a.button{display:inline-block;background:#17633a;color:#fff;text-decoration:none;padding:10px 16px;border-radius:8px;font-weight:600}
-button{background:#17633a;color:#fff;border:0;padding:9px 16px;border-radius:8px;font-weight:600;cursor:pointer}
-pre{white-space:pre-wrap;word-break:break-word;background:#f4f4f4;padding:12px;border-radius:8px}
-ol li,ul li{margin:6px 0} .note{color:#5a6b5f;font-size:.95rem}
-</style></head>
-<body>
-<h1>EcoMetr</h1>
-<p class="lead">Biomonitoring of Norway maple (<i>Acer platanoides</i>) by fluctuating asymmetry of its leaves — a photo on a printed A4 calibration sheet becomes a reproducible 1–5 environmental quality grade.</p>
-
-<h2>Why</h2>
-<p>Plants develop under the conditions where they grow. When air, soil or water pollution, drought or other stress disturb development, a leaf that should be bilaterally symmetric grows slightly asymmetric. This small random deviation from symmetry is called <strong>fluctuating asymmetry (FA)</strong>. It is a classic, low-cost bioindication method: the tree itself integrates the environmental load over the whole growing season, so no laboratory chemistry is needed for a first screening of a site.</p>
-<p><i>Acer platanoides</i> is used because it is a common street and park tree across Europe, easy to identify, and its large palmate leaf has clear left–right paired landmarks. Comparing FA grades between streets, parks and reference sites shows where urban stress is higher and where it is not.</p>
-
-<h2>How</h2>
-<ol>
-<li><strong>Print the A4 calibration sheet</strong> at 100% scale (no “fit to page”). It carries four ArUco markers (DICT_4X4_50) that fix scale and perspective in the photo.</li>
-<li><strong>Place one leaf flat</strong> in the centre of the sheet and photograph it from directly above, with all four markers visible.</li>
-<li><strong>Upload the photo below.</strong> EcoMetr detects the markers, calibrates millimetres, segments the leaf and measures five paired left/right traits.</li>
-<li><strong>Palmer formula.</strong> For each trait, FA is the relative left–right difference; the five traits are combined into one integral FA index. Metrology is deterministic code — it is never overwritten by a language model.</li>
-<li><strong>Grade 1–5.</strong> The integral index is mapped to a five-point scale: 1 = clean / normal, 5 = very polluted / critical level.</li>
-<li><strong>Calibration gate.</strong> If calibration error exceeds 1.0%, the record is marked <code>needs_review</code> (<code>REJECTED_CALIBRATION</code>) instead of being silently accepted.</li>
-<li><strong>Gemini quality gate.</strong> A second, semantic layer (Gemini) checks species match, occlusion and damage and gives field advice. It can only flag a record for review — it cannot change the Palmer values, leaf area, the five traits or the 1–5 grade. Without a Gemini key the audit is reported honestly as <code>GEMINI_SKIPPED</code> and the metrology result is unchanged.</li>
-</ol>
-
-<h2>Demo video</h2>
-<div class="video" role="img" aria-label="Demo video placeholder">
-<div class="play">▶</div>
-<div><strong>Demo video coming soon</strong></div>
-<div class="note">A short walkthrough — print the sheet, photograph a leaf, read the grade — will appear here.</div>
-</div>
-
-<h2>A4 calibration sheet</h2>
+    form = """
 <div class="card">
-<p>Download the printable template, print it at <strong>100% scale</strong> on A4 (210×297&nbsp;mm), and place the leaf in the centre with all four ArUco markers visible in the photo.</p>
+<h2>Analyze a leaf</h2>
+<p>Upload a photo of an <i>Acer platanoides</i> leaf flat in the centre of the A4 calibration sheet, all four ArUco markers visible.</p>
+<input type="file" class="leaf-file" accept="image/*"><button onclick="go(this)">Analyze</button><pre class="out"></pre>
+<p class="note">Result: five paired traits, integral FA index, leaf and hole area, calibration error, 1-5 quality grade, Gemini audit status.</p>
+</div>
+"""
+    a4 = """
+<div class="card">
+<h2>A4 calibration sheet</h2>
+<p>Download the printable template, print at <strong>100% scale</strong> on A4 (210x297&nbsp;mm), place the leaf in the centre.</p>
 <p><a class="button" href="/testdata/A4_Calibration_Sheet_ArUco_DICT_4X4_50.pdf" download>Download A4 calibration sheet (PDF)</a></p>
 </div>
-
-<h2>Analyze a leaf</h2>
-<p>Upload a photo of an <i>Acer platanoides</i> leaf on the A4 calibration sheet.</p>
-<input type="file" id="f" accept="image/*"><button onclick="go()">Analyze</button><pre id="out"></pre>
-<p class="note">Result fields include the five paired traits, integral FA index, leaf and hole area, calibration error, 1–5 quality grade and the Gemini audit status.</p>
-<script>async function go(){const f=document.getElementById('f').files[0];if(!f)return;const d=new FormData();d.append('image',f);document.getElementById('out').textContent='Analyzing...';const r=await fetch('/api/analyze',{method:'POST',body:d});document.getElementById('out').textContent=JSON.stringify(await r.json(),null,2);}</script>
-</body></html>'''
+"""
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>EcoMetr - leaf fluctuating asymmetry biomonitoring</title>
+<style>
+body{{font-family:system-ui,-apple-system,Segoe UI,sans-serif;max-width:820px;margin:40px auto;padding:0 16px;line-height:1.55;color:#17201a}}
+h1{{margin-bottom:4px}} h2{{margin-top:28px}} .lead{{font-size:1.08rem;color:#33473a}}
+.card{{border:1px solid #cfd8d1;border-radius:12px;padding:16px 18px;margin:16px 0;background:#f7faf7}}
+.video{{aspect-ratio:16/9;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;border:2px dashed #8aa892;border-radius:12px;background:#eef4ef;color:#33473a;text-align:center;padding:20px}}
+a.button{{display:inline-block;background:#17633a;color:#fff;text-decoration:none;padding:10px 16px;border-radius:8px;font-weight:600}}
+button{{background:#17633a;color:#fff;border:0;padding:9px 16px;border-radius:8px;font-weight:600;cursor:pointer}}
+pre{{white-space:pre-wrap;word-break:break-word;background:#f4f4f4;padding:12px;border-radius:8px}}
+li{{margin:6px 0}} .note{{color:#5a6b5f;font-size:.95rem}}
+</style></head><body>
+<h1>EcoMetr</h1>
+<p class="lead">Biomonitoring of Norway maple (<i>Acer platanoides</i>) by fluctuating asymmetry of its leaves: a photo on a printed A4 calibration sheet becomes a reproducible 1-5 environmental quality grade.</p>
+{form}
+{a4}
+<h2>Why</h2>
+<p>Plants develop under the conditions where they grow. When pollution, drought or other stress disturb development, a leaf that should be bilaterally symmetric grows slightly asymmetric. This small random deviation is <strong>fluctuating asymmetry (FA)</strong>, a classic low-cost bioindication method: the tree integrates environmental load over the whole growing season, so no laboratory chemistry is needed for a first screening of a site.</p>
+<p><i>Acer platanoides</i> is a common street and park tree across Europe, easy to identify, with clear left-right paired landmarks. Comparing FA grades between streets, parks and reference sites shows where urban stress is higher.</p>
+<h2>How</h2>
+<ol>
+<li><strong>Print the A4 sheet</strong> at 100% scale. Four ArUco markers (DICT_4X4_50) fix scale and perspective.</li>
+<li><strong>Place one leaf flat</strong> in the centre, photograph from directly above, all markers visible.</li>
+<li><strong>Upload the photo.</strong> EcoMetr calibrates millimetres, segments the leaf, measures five paired left/right traits.</li>
+<li><strong>Palmer formula:</strong> relative left-right difference per trait, combined into one integral FA index. Deterministic metrology, never overwritten by a language model.</li>
+<li><strong>Grade 1-5:</strong> 1 = clean / normal, 5 = very polluted / critical.</li>
+<li><strong>Calibration gate:</strong> error over 1.0% marks the record <code>needs_review</code> (<code>REJECTED_CALIBRATION</code>).</li>
+<li><strong>Gemini quality gate:</strong> semantic check of species, occlusion and damage; it can only flag for review, never change Palmer values, area, traits or grade. Without a key: <code>GEMINI_SKIPPED</code>.</li>
+</ol>
+<h2>Demo video</h2>
+<div class="video"><div style="font-size:2.2rem">&#9654;</div><strong>Demo video coming soon</strong><div class="note">Print the sheet, photograph a leaf, read the grade.</div></div>
+{form}
+{a4}
+<h2>Scientific background</h2>
+<p>Fluctuating asymmetry has been used for decades to assess developmental stability and environmental quality in woody plants, and its reliability is actively debated - which is why EcoMetr uses blind, reproducible measurement, a calibration gate and honest quality flags instead of manual scoring.</p>
+<ul>
+<li>Gavrikov, D. E. (2025). Experimental Warming Does Not Change Fluctuating Asymmetry in Three Willow Species. <i>Ecology and Evolution</i>. <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC12665475/">Read the open-access paper</a></li>
+<li>Methodology collection (project Drive): assessment of environmental quality by fluctuating asymmetry of woody plants, leaf asymmetry handbook, leaf area determination. <a href="https://drive.google.com/drive/folders/0B-pmkf6zp171bWhTTzFqbUhZMGM?resourcekey=0-1rOueYN8mwRYCUhycbbMQQ">Open the methodology folder</a></li>
+<li>Kyiv field data: dynamics of <i>Acer platanoides</i> leaf FA. <a href="https://www.google.com/maps/d/edit?mid=1esF3dEQDl5jDIl1_GCRTwKxRNQw">Open the map</a></li>
+</ul>
+<script>async function go(btn){{const card=btn.closest('.card');const f=card.querySelector('.leaf-file').files[0];const out=card.querySelector('.out');if(!f)return;const d=new FormData();d.append('image',f);out.textContent='Analyzing...';const r=await fetch('/api/analyze',{{method:'POST',body:d}});out.textContent=JSON.stringify(await r.json(),null,2);}}</script>
+</body></html>"""
 
 @app.post('/api/analyze')
 def analyze():
