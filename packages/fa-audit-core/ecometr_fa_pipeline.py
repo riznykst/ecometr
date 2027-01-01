@@ -36,11 +36,11 @@ GEMINI_MODEL_DEFAULT = "gemini-2.5-flash"
 
 # 5-point environmental quality scale (Zakharov / Anoshkina et al.)
 QUALITY_GRADES = [
-    (0.055, 1, "Чисто (норма)"),
-    (0.060, 2, "Незначительные отклонения"),
-    (0.065, 3, "Средний уровень загрязнения"),
-    (0.070, 4, "Загрязнено / существенно нарушено"),
-    (float("inf"), 5, "Очень грязно (критический уровень)"),
+    (0.055, 1, "Clean (normal)"),
+    (0.060, 2, "Minor deviations"),
+    (0.065, 3, "Medium pollution level"),
+    (0.070, 4, "Polluted / significantly disturbed"),
+    (float("inf"), 5, "Very polluted (critical level)"),
 ]
 
 GEMINI_RESPONSE_SCHEMA: Dict[str, Any] = {
