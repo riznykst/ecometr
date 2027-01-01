@@ -1,0 +1,57 @@
+{
+  "status": "OK",
+  "record_status": "accepted",
+  "calibration_error_pct": 0.0,
+  "area_mm2": 3006.66,
+  "hole_area_mm2": 261.19,
+  "features": [
+    {
+      "index": 1,
+      "name": "1. Ширина половины листа (верхняя зона)",
+      "left_mm": 19.0,
+      "right_mm": 17.25,
+      "fa_palmer": 0.0966
+    },
+    {
+      "index": 2,
+      "name": "2. Расстояние до края (средне-верхняя зона)",
+      "left_mm": 37.5,
+      "right_mm": 35.75,
+      "fa_palmer": 0.0478
+    },
+    {
+      "index": 3,
+      "name": "3. Ширина половины листа (центральная зона)",
+      "left_mm": 38.0,
+      "right_mm": 36.25,
+      "fa_palmer": 0.0471
+    },
+    {
+      "index": 4,
+      "name": "4. Расстояние между основаниями лопастей",
+      "left_mm": 30.0,
+      "right_mm": 28.5,
+      "fa_palmer": 0.0513
+    },
+    {
+      "index": 5,
+      "name": "5. Ширина половины листа (базальная зона)",
+      "left_mm": 45.75,
+      "right_mm": 36.0,
+      "fa_palmer": 0.2385
+    }
+  ],
+  "fa_integral": 0.0963,
+  "quality_grade": 5,
+  "quality_label": "Очень грязно (критический уровень)",
+  "gemini_audit": {
+    "status": "GEMINI_SKIPPED",
+    "model": "gemini-2.5-flash",
+    "species_match": null,
+    "occlusion_risk": "unknown",
+    "damage_type": "not_evaluated",
+    "field_advice": "Задайте GEMINI_API_KEY для семантического аудита вида, перекрытий и повреждений.",
+    "confidence": 0.0
+  },
+  "notes": "Замер прошёл метрологическую и семантическую проверку."
+}
