@@ -18,3 +18,8 @@ Hackathon deadline orientation: 10 January 2027, 23:59 PST; afterwards adaptatio
 ## Module
 
 See [packages/fa-audit-core/README.md](packages/fa-audit-core/README.md).
+
+## Calibration sheet
+
+[A4 calibration sheet (ArUco DICT_4X4_50, print at 100%)](testdata/A4_Calibration_Sheet_ArUco_DICT_4X4_50.pdf)
+
