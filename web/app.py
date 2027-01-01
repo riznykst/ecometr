@@ -76,6 +76,7 @@ li{{margin:6px 0}} .note{{color:#5a6b5f;font-size:.95rem}}
 </style></head><body>
 <h1>EcoMetr</h1>
 <p class="lead">Biomonitoring of Norway maple (<i>Acer platanoides</i>) by fluctuating asymmetry of its leaves: a photo on a printed A4 calibration sheet becomes a reproducible 1-5 environmental quality grade.</p>
+<p class="note">Source code: <a href="https://github.com/riznykst/ecometr" target="_blank" rel="noopener noreferrer">github.com/riznykst/ecometr</a></p>
 {form}
 {a4}
 <h2>Why</h2>
