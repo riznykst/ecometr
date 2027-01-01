@@ -1,0 +1,14 @@
+name: fa-audit-core task
+description: Task for the fa-audit-core module
+labels: ["module:fa-audit-core"]
+body:
+  - type: dropdown
+    id: layer
+    attributes:
+      label: Layer
+      options: ["layer:metrology", "layer:gemini-gate"]
+  - type: textarea
+    id: task
+    attributes:
+      label: Task
+      description: Source (GDrive / GitHub / chat), acceptance criteria, invariants affected.
