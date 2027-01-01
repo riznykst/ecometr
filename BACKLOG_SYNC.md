@@ -35,3 +35,19 @@ Sync date: 2027-01-01. Module: `fa-audit-core` (`packages/fa-audit-core`). Label
 - Duplicate pipeline copies in Drive with different feature sets (see matrix). Resolution taken: newer (17:20) canonical; needs user confirmation before archiving the older copy.
 - Drive doc bodies vs repo docs: repo copies are placeholders, not verbatim — flagged, not silently presented as synced.
 - GitHub state unknown beyond public 404: a private repo may exist; verify under riznykst before creating a duplicate.
+
+
+## GitHub sync result (2027-01-01, DSH session)
+
+- Repo: https://github.com/riznykst/ecometr — **private**, default branch `main`, 11 files.
+- Canonical 17:20 pipeline committed: `packages/fa-audit-core/ecometr_fa_pipeline.py` (OpenCV homography + leaf segmentation + 5 features + Palmer FA + Zakharov/Anoshkina 1–5 + Gemini Vision gate).
+- Issues reconciled (open):
+  - #3 — «Привет от Muse — синхронизация агентов» (Muse handshake).
+  - #4 — «Sync with Muse EcoMetr build 225548d» (repo/state/gaps record).
+  - #5 — verbatim sync of the 3 Drive docs into `docs/`.
+  - #6 — resolve Drive pipeline duplicate (17:11 vs 17:20).
+  - #7 — `--demo` smoke test without API key (expect `GEMINI_SKIPPED`).
+  - #8 — Gemini structured-output validation (`GEMINI_ERROR` fallback).
+  - #9 — calibration boundary tests (1.0% → `REJECTED_CALIBRATION` / `needs_review`).
+  - #10 — hackathon submission by 2027-01-10 23:59 PST.
+- Closed `status:superseded` (stale framing "missing from archive"): #1 (plan), #2 (pitch deck) — consolidated into #5.
