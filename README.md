@@ -23,3 +23,4 @@ See [packages/fa-audit-core/README.md](packages/fa-audit-core/README.md).
 
 [A4 calibration sheet (ArUco DICT_4X4_50, print at 100%)](testdata/A4_Calibration_Sheet_ArUco_DICT_4X4_50.pdf)
 
+[Dataset manifest](DATASET_MANIFEST.md)
