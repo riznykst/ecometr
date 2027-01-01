@@ -86,8 +86,8 @@ class GeminiAuditResult:
 @dataclass
 class EcoMetrResult:
     status: str
-    record_status: str  # "accepted" | "needs_review"
-    calibration_error_pct: float
+    record_status: str
+    calibration_error_pct: Optional[float]  # None = шаблон A4 не найден
     area_mm2: float
     hole_area_mm2: float
     features: List[FeatureMeasurement]
@@ -96,6 +96,7 @@ class EcoMetrResult:
     quality_label: str
     gemini_audit: GeminiAuditResult
     notes: str = ""
+    template_found: bool = True
 
 
 # ---------------------------------------------------------------------------
@@ -133,7 +134,7 @@ def detect_and_rectify_template(
     template_w_mm: float = TEMPLATE_WIDTH_MM,
     template_h_mm: float = TEMPLATE_HEIGHT_MM,
     px_per_mm: float = PX_PER_MM,
-) -> Tuple[np.ndarray, float]:
+) -> Tuple[np.ndarray, Optional[float]]:
     """
     Detects the calibration sheet (largest bright 4-corner contour),
     applies perspective rectification via cv2.findHomography,
@@ -155,7 +156,7 @@ def detect_and_rectify_template(
             break
 
     if quad is None:
-        return image.copy(), 0.0
+        return image.copy(), None
 
     src_pts = order_quad_points(quad)
     out_w = int(round(template_w_mm * px_per_mm))
@@ -338,7 +339,7 @@ def audit_leaf_with_gemini(
             species_match=None,
             occlusion_risk="unknown",
             damage_type="error",
-            field_advice=f"Ошибка вызова Gemini API: {exc}. Запись отправлена на проверку.",
+            field_advice=f"Ошибка вызова Gemini API: {exc}. Семантическая проверка не выполнена.",
             confidence=0.0,
         )
 
@@ -365,7 +366,12 @@ def evaluate_quality_gate(
         advice = gemini_audit.field_advice or "Повторите съёмку на ровном шаблоне A4 при рассеянном свете."
         return "needs_review", f"Требуется пересъёмка ({'; '.join(reasons)}). Совет: {advice}"
 
-    return "accepted", "Замер прошёл метрологическую и семантическую проверку."
+    if gemini_audit.status == "OK":
+        return "accepted", "Замер прошёл метрологическую и семантическую проверку."
+    return "accepted", (
+        "Замер прошёл метрологическую проверку; семантическая проверка Gemini не проводилась "
+        f"(gemini_audit.status = {gemini_audit.status})."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -390,8 +396,13 @@ def analyze_leaf_image(image_path: str, model_name: str = GEMINI_MODEL_DEFAULT) 
         "quality_grade": grade,
     }
     gemini_audit = audit_leaf_with_gemini(rectified, cv_summary, model_name=model_name)
-    record_status, notes = evaluate_quality_gate(cal_err, gemini_audit)
-    status = "OK" if cal_err <= MAX_CALIBRATION_ERR_PCT else "REJECTED_CALIBRATION"
+    template_found = cal_err is not None
+    if not template_found:
+        record_status = "needs_review"
+        notes = "Шаблон A4 не найден (TEMPLATE_NOT_FOUND): калибровка не выполнена. Требуется пересъёмка."
+    else:
+        record_status, notes = evaluate_quality_gate(cal_err, gemini_audit)
+    status = "OK" if (template_found and cal_err <= MAX_CALIBRATION_ERR_PCT) else "REJECTED_CALIBRATION"
 
     return EcoMetrResult(
         status=status,
@@ -405,6 +416,7 @@ def analyze_leaf_image(image_path: str, model_name: str = GEMINI_MODEL_DEFAULT) 
         quality_label=label,
         gemini_audit=gemini_audit,
         notes=notes,
+        template_found=template_found,
     )
 
 
