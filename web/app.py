@@ -10,6 +10,25 @@ A4_TEMPLATE_PATH = os.path.join(
     BASE_DIR, '..', 'testdata', 'A4_Calibration_Sheet_ArUco_DICT_4X4_50.pdf'
 )
 
+def honest_result(result):
+    """Never let a skipped/failed Gemini audit read as full validation."""
+    data = asdict(result)
+    audit_status = (data.get('gemini_audit') or {}).get('status')
+    if audit_status == 'GEMINI_SKIPPED':
+        data['notes'] = (
+            'Metrology only: semantic Gemini check was NOT performed '
+            '(GEMINI_SKIPPED, no API key). This is not full validation.'
+        )
+    elif audit_status == 'GEMINI_ERROR':
+        data['record_status'] = 'needs_review'
+        data['notes'] = (
+            'Gemini audit failed (GEMINI_ERROR); record sent for review. '
+            'This is not full validation.'
+        )
+    if data.get('status') == 'REJECTED_CALIBRATION':
+        data['record_status'] = 'needs_review'
+    return data
+
 @app.get('/health')
 def health(): return jsonify(ok=True, service='ecometr')
 
@@ -32,6 +51,9 @@ def index():
 <p>Upload a photo of an <i>Acer platanoides</i> leaf flat in the centre of the A4 calibration sheet, all four ArUco markers visible.</p>
 <input type="file" class="leaf-file" accept="image/*"><button onclick="go(this)">Analyze</button><pre class="out"></pre>
 <p class="note">Result: five paired traits, integral FA index, leaf and hole area, calibration error, 1-5 quality grade, Gemini audit status.</p>
+<p class="note">No maple leaf or printer at hand? Open a clickable example response:</p>
+<p><button type="button" onclick="preset(this,'clean')">Example: clean leaf</button>
+<button type="button" onclick="preset(this,'rejected-calibration')">Example: rejected calibration</button></p>
 </div>
 """
     a4 = """
@@ -80,7 +102,8 @@ li{{margin:6px 0}} .note{{color:#5a6b5f;font-size:.95rem}}
 <li>Methodology collection (project Drive): assessment of environmental quality by fluctuating asymmetry of woody plants, leaf asymmetry handbook, leaf area determination. <a href="https://drive.google.com/drive/folders/0B-pmkf6zp171bWhTTzFqbUhZMGM?resourcekey=0-1rOueYN8mwRYCUhycbbMQQ">Open the methodology folder</a></li>
 <li>Kyiv field data: dynamics of <i>Acer platanoides</i> leaf FA. <a href="https://www.google.com/maps/d/edit?mid=1esF3dEQDl5jDIl1_GCRTwKxRNQw">Open the map</a></li>
 </ul>
-<script>async function go(btn){{const card=btn.closest('.card');const f=card.querySelector('.leaf-file').files[0];const out=card.querySelector('.out');if(!f)return;const d=new FormData();d.append('image',f);out.textContent='Analyzing...';const r=await fetch('/api/analyze',{{method:'POST',body:d}});out.textContent=JSON.stringify(await r.json(),null,2);}}</script>
+<script>async function go(btn){{const card=btn.closest('.card');const f=card.querySelector('.leaf-file').files[0];const out=card.querySelector('.out');if(!f)return;const d=new FormData();d.append('image',f);out.textContent='Analyzing...';const r=await fetch('/api/analyze',{{method:'POST',body:d}});out.textContent=JSON.stringify(await r.json(),null,2);}}
+async function preset(btn,name){{const card=btn.closest('.card');const out=card.querySelector('.out');out.textContent='Loading example...';const r=await fetch('/api/demo/'+name);out.textContent=JSON.stringify(await r.json(),null,2);}}</script>
 </body></html>"""
 
 @app.post('/api/analyze')
@@ -91,12 +114,36 @@ def analyze():
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as t:
         f.save(t.name); path=t.name
     try:
-        return jsonify(asdict(analyze_leaf_image(path)))
+        return jsonify(honest_result(analyze_leaf_image(path)))
     except Exception as e:
         return jsonify(error=str(e)), 422
     finally:
         os.unlink(path)
 @app.get('/api/demo')
-def demo(): return jsonify(asdict(run_synthetic_demo()))
+def demo(): return jsonify(honest_result(run_synthetic_demo()))
+
+@app.get('/api/demo/clean')
+def demo_clean():
+    data = honest_result(run_synthetic_demo())
+    data['example'] = 'clean_leaf'
+    data['example_note'] = 'Illustrative example response, not a field measurement.'
+    return jsonify(data)
+
+@app.get('/api/demo/rejected-calibration')
+def demo_rejected_calibration():
+    data = honest_result(run_synthetic_demo())
+    data.update(
+        example='rejected_calibration',
+        example_note='Illustrative negative-path example, not a field measurement.',
+        status='REJECTED_CALIBRATION',
+        record_status='needs_review',
+        calibration_error_pct=2.4,
+        notes=(
+            'Retake required (calibration error 2.4% > 1.0%). '
+            'Semantic Gemini check was NOT performed (GEMINI_SKIPPED). '
+            'This is not full validation.'
+        ),
+    )
+    return jsonify(data)
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 10000)))
