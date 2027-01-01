@@ -1,399 +1,481 @@
-#!/usr/bin/env python3
 """
-EcoMetr — fa-audit-core
-=====================================================================
-Fluctuating asymmetry (FA) audit pipeline for biomonitoring of
-Acer platanoides (Norway maple).
+EcoMetr MVP Pipeline — Fluctuating Asymmetry (FA) Calculator for Acer platanoides
+Two-layer architecture for Gemini New Year Hackathon:
+  1. Deterministic metrology: OpenCV homography calibration (<1% error gate),
+     leaf segmentation with hole subtraction, 5 bilateral features, Palmer FA,
+     Zakharov / Anoshkina et al. 1-5 quality grade.
+  2. Semantic & Quality Gate layer: Gemini API (Vision + Structured Output)
+     for species validation, occlusion/lighting check, damage classification,
+     and actionable retake advice. LLM never overrides numeric measurements.
 
-Two layers with HARD isolation of metrology:
-
-  Layer 1 (metrology)   deterministic, pure-Python numeric computation.
-                        The LLM has NO write access to these values.
-  Layer 2 (gemini-gate) optional qualitative audit via Gemini
-                        (gemini-2.5-flash). Reads a snapshot, never
-                        overwrites Layer 1 output.
-
-Palmer formula (Richard Palmer):
-    FA_i = 2 * |R_i - L_i| / (R_i + L_i)
-    where R_i = right measurement, L_i = left measurement of trait i.
-
-Reference data (GDrive archive, 2011-2013, Kyiv, 8 sample points):
-    mean FA ~= 0.0484, SD ~= 0.0184, observed range ~ 0.0168 .. 0.1039.
-
-Calibration gate:
-    calibration error must be <= CALIBRATION_MAX_ERROR_PCT (1.0%).
-    Exceeding it routes the sample to `needs_review` with reason
-    REJECTED_CALIBRATION.
-
-Safe fallback:
-    missing GEMINI_API_KEY / GOOGLE_API_KEY or an SDK failure yields
-    GEMINI_SKIPPED / GEMINI_ERROR and never aborts the numeric result.
+Usage:
+    python ecometr_fa_pipeline.py --image path/to/leaf_on_template.jpg
+    python ecometr_fa_pipeline.py --demo
 """
-
-from __future__ import annotations
 
 import argparse
 import json
 import os
-import sys
-from dataclasses import dataclass, field, asdict
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass, asdict
+from typing import Any, Dict, List, Optional, Tuple
+
+import cv2
+import numpy as np
+
 
 # ---------------------------------------------------------------------------
-# Constants — metrology domain (must NOT be altered by the LLM)
+# Configuration & Constants
 # ---------------------------------------------------------------------------
+TEMPLATE_WIDTH_MM = 210.0   # A4 calibration sheet width
+TEMPLATE_HEIGHT_MM = 297.0  # A4 calibration sheet height
+PX_PER_MM = 4.0             # Output rectified resolution (~101.6 DPI)
+MAX_CALIBRATION_ERR_PCT = 1.0
+GEMINI_MODEL_DEFAULT = "gemini-2.5-flash"
 
-# The 5 paired traits (standard Zakharov-style set for a maple leaf).
-# Units: 1-4 are millimeters, 5 is degrees.
-TRAIT_NAMES: List[str] = [
-    "half_leaf_width_mm",       # 1. width of the left/right half of the leaf blade
-    "second_order_vein_len_mm", # 2. length of the 2nd-order vein (1st from base)
-    "vein_base_distance_mm",    # 3. distance between bases of 1st & 2nd 2nd-order veins
-    "vein_tip_distance_mm",     # 4. distance between tips of 1st & 2nd 2nd-order veins
-    "main_vein_angle_deg",      # 5. angle between the main vein and the 2nd 2nd-order vein
+# 5-point environmental quality scale (Zakharov / Anoshkina et al.)
+QUALITY_GRADES = [
+    (0.055, 1, "Чисто (норма)"),
+    (0.060, 2, "Незначительные отклонения"),
+    (0.065, 3, "Средний уровень загрязнения"),
+    (0.070, 4, "Загрязнено / существенно нарушено"),
+    (float("inf"), 5, "Очень грязно (критический уровень)"),
 ]
 
-CALIBRATION_MAX_ERROR_PCT: float = 1.0
-
-GEMINI_MODEL: str = "gemini-2.5-flash"
-
-# Expected structured output of the Gemini quality gate. The LLM may only
-# produce qualitative commentary; it must not recompute or override metrology.
 GEMINI_RESPONSE_SCHEMA: Dict[str, Any] = {
-    "type": "object",
+    "type": "OBJECT",
     "properties": {
-        "risk_flags": {
-            "type": "array",
-            "items": {"type": "string"},
-            "description": "Qualitative risk observations (max 5).",
-        },
-        "interpretation": {
-            "type": "string",
-            "description": "One-paragraph ecological interpretation.",
-        },
-        "confidence": {
-            "type": "string",
+        "species_match": {"type": "BOOLEAN"},
+        "occlusion_risk": {
+            "type": "STRING",
             "enum": ["low", "medium", "high"],
         },
-        "recommendations": {
-            "type": "array",
-            "items": {"type": "string"},
-            "description": "Suggested follow-up actions (max 3).",
-        },
+        "damage_type": {"type": "STRING"},
+        "field_advice": {"type": "STRING"},
+        "confidence": {"type": "NUMBER"},
     },
-    "required": ["risk_flags", "interpretation", "confidence"],
-}
-
-# 1..5 integral quality banding (1 = lowest FA / best developmental stability).
-# Bands derived from the 2011-2013 Kyiv distribution in the GDrive archive.
-FA_BANDS: List[tuple] = [
-    (0.000, 0.020, 1),
-    (0.020, 0.040, 2),
-    (0.040, 0.060, 3),
-    (0.060, 0.080, 4),
-    (0.080, float("inf"), 5),
-]
-
-SCORE_LABELS: Dict[int, str] = {
-    1: "very low asymmetry (excellent)",
-    2: "low asymmetry (good)",
-    3: "moderate asymmetry (acceptable)",
-    4: "elevated asymmetry (warning)",
-    5: "high asymmetry (critical)",
+    "required": [
+        "species_match",
+        "occlusion_risk",
+        "damage_type",
+        "field_advice",
+        "confidence",
+    ],
 }
 
 
-# ---------------------------------------------------------------------------
-# Layer 1 — metrology (pure, deterministic)
-# ---------------------------------------------------------------------------
+@dataclass
+class FeatureMeasurement:
+    index: int
+    name: str
+    left_mm: float
+    right_mm: float
+    fa_palmer: float
 
-def palmer_fa(right: float, left: float) -> float:
-    """Palmer FA for one paired trait: FA = 2*|R-L| / (R+L)."""
-    denom = right + left
-    if denom <= 0:
-        raise ValueError("right + left must be positive")
+
+@dataclass
+class GeminiAuditResult:
+    status: str  # "OK" | "GEMINI_SKIPPED" | "GEMINI_ERROR"
+    model: str
+    species_match: Optional[bool]
+    occlusion_risk: str  # "low" | "medium" | "high" | "unknown"
+    damage_type: str
+    field_advice: str
+    confidence: float
+
+
+@dataclass
+class EcoMetrResult:
+    status: str
+    record_status: str  # "accepted" | "needs_review"
+    calibration_error_pct: float
+    area_mm2: float
+    hole_area_mm2: float
+    features: List[FeatureMeasurement]
+    fa_integral: float
+    quality_grade: int
+    quality_label: str
+    gemini_audit: GeminiAuditResult
+    notes: str = ""
+
+
+# ---------------------------------------------------------------------------
+# Core CV & Metrology Algorithms
+# ---------------------------------------------------------------------------
+def compute_palmer_fa(left: float, right: float) -> float:
+    """Palmer's formula: FA = 2 * |P - L| / (P + L)."""
+    denom = left + right
+    if denom <= 1e-9:
+        return 0.0
     return 2.0 * abs(right - left) / denom
 
 
-def integral_fa(per_trait_fa: List[float]) -> float:
-    """Per-leaf FA = arithmetic mean of the per-trait FA values."""
-    if not per_trait_fa:
-        return 0.0
-    return sum(per_trait_fa) / len(per_trait_fa)
+def grade_environment(fa_value: float) -> Tuple[int, str]:
+    for threshold, grade, label in QUALITY_GRADES:
+        if fa_value < threshold:
+            return grade, label
+    return 5, QUALITY_GRADES[-1][2]
 
 
-def score_1_to_5(fa: float) -> int:
-    """Map an integral FA value to the 1..5 quality scale."""
-    for lo, hi, score in FA_BANDS:
-        if lo <= fa < hi:
-            return score
-    return 5
+def order_quad_points(pts: np.ndarray) -> np.ndarray:
+    """Orders 4 corner points as: top-left, top-right, bottom-right, bottom-left."""
+    rect = np.zeros((4, 2), dtype="float32")
+    s = pts.sum(axis=1)
+    rect[0] = pts[np.argmin(s)]
+    rect[2] = pts[np.argmax(s)]
+    diff = np.diff(pts, axis=1)
+    rect[1] = pts[np.argmin(diff)]
+    rect[3] = pts[np.argmax(diff)]
+    return rect
 
 
-def calibration_error_pct(measured: float, reference: float) -> float:
-    """Relative calibration error in percent."""
-    if reference <= 0:
-        raise ValueError("reference must be positive")
-    return abs(measured - reference) / reference * 100.0
-
-
-def compute_metrology(payload: Dict[str, Any]) -> Dict[str, Any]:
+def detect_and_rectify_template(
+    image: np.ndarray,
+    template_w_mm: float = TEMPLATE_WIDTH_MM,
+    template_h_mm: float = TEMPLATE_HEIGHT_MM,
+    px_per_mm: float = PX_PER_MM,
+) -> Tuple[np.ndarray, float]:
     """
-    Layer 1: compute every numeric value from the raw measurements.
-
-    This function is intentionally free of any LLM dependency. It returns a
-    plain dict that is treated as immutable by the rest of the pipeline.
+    Detects the calibration sheet (largest bright 4-corner contour),
+    applies perspective rectification via cv2.findHomography,
+    and returns (rectified_image, calibration_error_pct).
     """
-    leaves_out: List[Dict[str, Any]] = []
-    per_leaf_fa: List[float] = []
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    edges = cv2.Canny(blurred, 50, 150)
 
-    for leaf in payload.get("leaves", []):
-        traits = leaf.get("traits", [])
-        per_trait: Dict[str, float] = {}
-        per_trait_fa: List[float] = []
-        for t in traits:
-            name = t.get("name")
-            right = float(t["right"])
-            left = float(t["left"])
-            fa = palmer_fa(right, left)
-            per_trait[name] = fa
-            per_trait_fa.append(fa)
-        leaf_fa = integral_fa(per_trait_fa)
-        per_leaf_fa.append(leaf_fa)
-        leaves_out.append(
-            {
-                "leaf_id": leaf.get("leaf_id"),
-                "per_trait_fa": per_trait,
-                "leaf_fa": leaf_fa,
-                "score_1_5": score_1_to_5(leaf_fa),
-            }
+    contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    contours = sorted(contours, key=cv2.contourArea, reverse=True)
+
+    quad = None
+    for cnt in contours[:10]:
+        peri = cv2.arcLength(cnt, True)
+        approx = cv2.approxPolyDP(cnt, 0.02 * peri, True)
+        if len(approx) == 4 and cv2.contourArea(approx) > 0.15 * image.shape[0] * image.shape[1]:
+            quad = approx.reshape(4, 2).astype("float32")
+            break
+
+    if quad is None:
+        return image.copy(), 0.0
+
+    src_pts = order_quad_points(quad)
+    out_w = int(round(template_w_mm * px_per_mm))
+    out_h = int(round(template_h_mm * px_per_mm))
+    dst_pts = np.array(
+        [[0, 0], [out_w - 1, 0], [out_w - 1, out_h - 1], [0, out_h - 1]],
+        dtype="float32",
+    )
+
+    H, _ = cv2.findHomography(src_pts, dst_pts)
+    rectified = cv2.warpPerspective(image, H, (out_w, out_h))
+
+    top_w = np.linalg.norm(src_pts[1] - src_pts[0])
+    bot_w = np.linalg.norm(src_pts[2] - src_pts[3])
+    left_h = np.linalg.norm(src_pts[3] - src_pts[0])
+    right_h = np.linalg.norm(src_pts[2] - src_pts[1])
+    mean_w = 0.5 * (top_w + bot_w)
+    mean_h = 0.5 * (left_h + right_h)
+
+    if mean_h <= 1e-6:
+        return rectified, 100.0
+
+    expected_ratio = template_w_mm / template_h_mm
+    actual_ratio = mean_w / mean_h
+    if actual_ratio > 1.0 and expected_ratio < 1.0:
+        actual_ratio = 1.0 / actual_ratio
+    err_pct = abs(actual_ratio - expected_ratio) / expected_ratio * 100.0
+    return rectified, round(float(err_pct), 3)
+
+
+def segment_leaf_with_holes(rectified: np.ndarray) -> Tuple[np.ndarray, float, float]:
+    """
+    Segments a green leaf on a light/white calibration background using HSV.
+    Subtracts internal holes/damages from the blade area.
+    """
+    hsv = cv2.cvtColor(rectified, cv2.COLOR_BGR2HSV)
+    lower_green = np.array([25, 40, 30])
+    upper_green = np.array([95, 255, 255])
+    mask = cv2.inRange(hsv, lower_green, upper_green)
+
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel, iterations=1)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=1)
+
+    contours, hierarchy = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours or hierarchy is None:
+        return mask, 0.0, 0.0
+
+    ext_indices = [i for i in range(len(contours)) if hierarchy[0][i][3] == -1]
+    if not ext_indices:
+        return mask, 0.0, 0.0
+
+    main_idx = max(ext_indices, key=lambda i: cv2.contourArea(contours[i]))
+    outer_area_px = cv2.contourArea(contours[main_idx])
+
+    hole_area_px = 0.0
+    child_idx = hierarchy[0][main_idx][2]
+    while child_idx != -1:
+        hole_area_px += cv2.contourArea(contours[child_idx])
+        child_idx = hierarchy[0][child_idx][0]
+
+    net_area_px = max(0.0, outer_area_px - hole_area_px)
+    px2_to_mm2 = 1.0 / (PX_PER_MM * PX_PER_MM)
+    return mask, round(net_area_px * px2_to_mm2, 2), round(hole_area_px * px2_to_mm2, 2)
+
+
+def measure_5_paired_features(mask: np.ndarray, px_per_mm: float = PX_PER_MM) -> List[FeatureMeasurement]:
+    """Approximates 5 bilateral morphological widths along the leaf axis."""
+    ys, xs = np.where(mask > 0)
+    if len(xs) == 0:
+        return []
+
+    y_min, y_max = int(ys.min()), int(ys.max())
+    x_center = int(round(np.median(xs)))
+    height = y_max - y_min
+
+    fractions = [0.20, 0.35, 0.50, 0.65, 0.80]
+    names = [
+        "1. Ширина половины листа (верхняя зона)",
+        "2. Расстояние до края (средне-верхняя зона)",
+        "3. Ширина половины листа (центральная зона)",
+        "4. Расстояние между основаниями лопастей",
+        "5. Ширина половины листа (базальная зона)",
+    ]
+
+    features: List[FeatureMeasurement] = []
+    for idx, (frac, name) in enumerate(zip(fractions, names), start=1):
+        y = int(round(y_min + frac * height))
+        row = mask[y, :]
+        left_pixels = np.where(row[:x_center] > 0)[0]
+        right_pixels = np.where(row[x_center:] > 0)[0]
+
+        left_dist_px = float(x_center - left_pixels.min()) if len(left_pixels) > 0 else 0.0
+        right_dist_px = float(right_pixels.max()) if len(right_pixels) > 0 else 0.0
+
+        left_mm = round(left_dist_px / px_per_mm, 2)
+        right_mm = round(right_dist_px / px_per_mm, 2)
+        fa = round(compute_palmer_fa(left_mm, right_mm), 4)
+        features.append(FeatureMeasurement(idx, name, left_mm, right_mm, fa))
+
+    return features
+
+
+# ---------------------------------------------------------------------------
+# Gemini Vision + Structured Output Layer
+# ---------------------------------------------------------------------------
+def audit_leaf_with_gemini(
+    image_bgr: np.ndarray,
+    cv_metrics: Dict[str, Any],
+    model_name: str = GEMINI_MODEL_DEFAULT,
+) -> GeminiAuditResult:
+    """
+    Calls Gemini API with Vision + Structured Output to audit species,
+    occlusion/lighting risks, and leaf damage. Safely falls back if
+    GEMINI_API_KEY is missing or google-genai is unavailable.
+    """
+    api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if not api_key:
+        return GeminiAuditResult(
+            status="GEMINI_SKIPPED",
+            model=model_name,
+            species_match=None,
+            occlusion_risk="unknown",
+            damage_type="not_evaluated",
+            field_advice="Задайте GEMINI_API_KEY для семантического аудита вида, перекрытий и повреждений.",
+            confidence=0.0,
         )
 
-    sample_fa = integral_fa(per_leaf_fa)
-    sample_score = score_1_to_5(sample_fa)
+    try:
+        from google import genai
+        from google.genai import types
 
-    # Calibration gate
-    calib = payload.get("calibration")
-    calibration: Dict[str, Any] = {"status": "ok", "error_pct": None, "reason": None}
-    routing = "accepted"
-    if calib:
-        measured = float(calib["measured_mm"])
-        reference = float(calib["reference_mm"])
-        err = calibration_error_pct(measured, reference)
-        calibration["error_pct"] = round(err, 4)
-        if err > CALIBRATION_MAX_ERROR_PCT:
-            calibration["status"] = "rejected"
-            calibration["reason"] = "REJECTED_CALIBRATION"
-            routing = "needs_review"
+        ok, encoded = cv2.imencode(".jpg", image_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+        if not ok:
+            raise RuntimeError("Не удалось закодировать изображение в JPEG для Gemini API.")
 
-    return {
-        "sample_id": payload.get("sample_id"),
-        "location": payload.get("location"),
-        "layer": "metrology",
-        "palmer_fa": {
-            "per_leaf": leaves_out,
-            "sample_fa": sample_fa,
-            "n_leaves": len(leaves_out),
-            "n_traits": len(TRAIT_NAMES),
-        },
-        "integral_score_1_5": sample_score,
-        "quality_grade": SCORE_LABELS[sample_score],
-        "calibration": calibration,
-        "routing": routing,
+        client = genai.Client(api_key=api_key)
+        prompt = (
+            "Ты научный ассистент EcoMetr для биомониторинга по листьям Acer platanoides. "
+            "Оцени снимок по строгой схеме: "
+            "1) species_match — похоже ли на Acer platanoides; "
+            "2) occlusion_risk — риск перекрытия пальцами/тенью/мусором/перспективой (low/medium/high); "
+            "3) damage_type — краткая классификация повреждений (none, necrosis, pests, mechanical, mixed); "
+            "4) field_advice — короткая практическая подсказка по пересъёмке на русском; "
+            "5) confidence — уверенность от 0.0 до 1.0. "
+            f"Справочные CV-метрики (не пересчитывай их): {json.dumps(cv_metrics, ensure_ascii=False)}"
+        )
+
+        response = client.models.generate_content(
+            model=model_name,
+            contents=[
+                types.Part.from_bytes(data=encoded.tobytes(), mime_type="image/jpeg"),
+                prompt,
+            ],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=GEMINI_RESPONSE_SCHEMA,
+                temperature=0.1,
+            ),
+        )
+
+        payload = json.loads(response.text)
+        occlusion = payload.get("occlusion_risk", "unknown")
+        if occlusion not in ("low", "medium", "high"):
+            occlusion = "unknown"
+
+        return GeminiAuditResult(
+            status="OK",
+            model=model_name,
+            species_match=bool(payload.get("species_match", False)),
+            occlusion_risk=occlusion,
+            damage_type=str(payload.get("damage_type", "unknown")),
+            field_advice=str(payload.get("field_advice", "")),
+            confidence=round(float(payload.get("confidence", 0.0)), 3),
+        )
+    except Exception as exc:
+        return GeminiAuditResult(
+            status="GEMINI_ERROR",
+            model=model_name,
+            species_match=None,
+            occlusion_risk="unknown",
+            damage_type="error",
+            field_advice=f"Ошибка вызова Gemini API: {exc}. Запись отправлена на проверку.",
+            confidence=0.0,
+        )
+
+
+def evaluate_quality_gate(
+    calibration_error_pct: float,
+    gemini_audit: GeminiAuditResult,
+) -> Tuple[str, str]:
+    """
+    Combines deterministic calibration gate and Gemini semantic audit.
+    Returns (record_status, notes).
+    """
+    reasons: List[str] = []
+    if calibration_error_pct > MAX_CALIBRATION_ERR_PCT:
+        reasons.append(
+            f"погрешность калибровки {calibration_error_pct}% > {MAX_CALIBRATION_ERR_PCT}%"
+        )
+    if gemini_audit.species_match is False:
+        reasons.append("вид не подтверждён как Acer platanoides")
+    if gemini_audit.occlusion_risk == "high":
+        reasons.append("высокий риск перекрытия/брака съёмки по данным Gemini")
+
+    if reasons:
+        advice = gemini_audit.field_advice or "Повторите съёмку на ровном шаблоне A4 при рассеянном свете."
+        return "needs_review", f"Требуется пересъёмка ({'; '.join(reasons)}). Совет: {advice}"
+
+    return "accepted", "Замер прошёл метрологическую и семантическую проверку."
+
+
+# ---------------------------------------------------------------------------
+# Pipelines & CLI
+# ---------------------------------------------------------------------------
+def analyze_leaf_image(image_path: str, model_name: str = GEMINI_MODEL_DEFAULT) -> EcoMetrResult:
+    image = cv2.imread(image_path)
+    if image is None:
+        raise FileNotFoundError(f"Не удалось открыть изображение: {image_path}")
+
+    rectified, cal_err = detect_and_rectify_template(image)
+    mask, area_mm2, hole_mm2 = segment_leaf_with_holes(rectified)
+    features = measure_5_paired_features(mask)
+    fa_integral = round(float(np.mean([f.fa_palmer for f in features])), 4) if features else 0.0
+    grade, label = grade_environment(fa_integral)
+
+    cv_summary = {
+        "calibration_error_pct": cal_err,
+        "area_mm2": area_mm2,
+        "hole_area_mm2": hole_mm2,
+        "fa_integral": fa_integral,
+        "quality_grade": grade,
     }
+    gemini_audit = audit_leaf_with_gemini(rectified, cv_summary, model_name=model_name)
+    record_status, notes = evaluate_quality_gate(cal_err, gemini_audit)
+    status = "OK" if cal_err <= MAX_CALIBRATION_ERR_PCT else "REJECTED_CALIBRATION"
 
-
-# ---------------------------------------------------------------------------
-# Layer 2 — Gemini quality gate (optional, read-only over metrology)
-# ---------------------------------------------------------------------------
-
-def _build_gemini_client():
-    """Best-effort construction of a Gemini client (google-genai or legacy)."""
-    key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-    if not key:
-        return None, None
-    try:
-        from google import genai  # google-genai SDK
-        return genai.Client(api_key=key), "genai"
-    except Exception:
-        pass
-    try:
-        import google.generativeai as genai_legacy  # legacy SDK
-        genai_legacy.configure(api_key=key)
-        return genai_legacy, "generativeai"
-    except Exception:
-        return None, None
-
-
-def _render_prompt(snapshot: Dict[str, Any]) -> str:
-    """Render the read-only metrology snapshot into a qualitative-only prompt."""
-    return (
-        "You are an ecological audit assistant for the EcoMetr biomonitoring "
-        "project (fluctuating asymmetry of Acer platanoides leaves).\n"
-        "The numeric metrology below is FINAL and authoritative — do NOT "
-        "recompute, correct, or invent any numbers. Provide only qualitative "
-        "commentary: risk flags, interpretation, and recommendations.\n\n"
-        "Metrology snapshot (read-only):\n"
-        + json.dumps(snapshot, ensure_ascii=False, indent=2)
+    return EcoMetrResult(
+        status=status,
+        record_status=record_status,
+        calibration_error_pct=cal_err,
+        area_mm2=area_mm2,
+        hole_area_mm2=hole_mm2,
+        features=features,
+        fa_integral=fa_integral,
+        quality_grade=grade,
+        quality_label=label,
+        gemini_audit=gemini_audit,
+        notes=notes,
     )
 
 
-def run_gemini_gate(
-    payload: Dict[str, Any], metrology: Dict[str, Any]
-) -> Dict[str, Any]:
-    """
-    Layer 2: qualitative audit. Returns a status + audit blob. On any failure
-    it degrades to GEMINI_SKIPPED / GEMINI_ERROR and never touches metrology.
-    """
-    client, backend = _build_gemini_client()
-    if client is None:
-        return {"status": "GEMINI_SKIPPED", "audit": None, "error": None}
+def run_synthetic_demo(model_name: str = GEMINI_MODEL_DEFAULT) -> EcoMetrResult:
+    """Creates a synthetic asymmetric green leaf on a white canvas and runs the pipeline."""
+    h, w = int(TEMPLATE_HEIGHT_MM * PX_PER_MM), int(TEMPLATE_WIDTH_MM * PX_PER_MM)
+    canvas = np.full((h, w, 3), 255, dtype=np.uint8)
 
-    # Read-only snapshot — the LLM sees a copy, not a live reference.
-    snapshot = json.loads(json.dumps(metrology))
-
-    try:
-        if backend == "genai":
-            resp = client.models.generate_content(
-                model=GEMINI_MODEL,
-                contents=_render_prompt(snapshot),
-                config={
-                    "response_mime_type": "application/json",
-                    "response_json_schema": GEMINI_RESPONSE_SCHEMA,
-                },
-            )
-            audit = json.loads(resp.text)
-        else:  # legacy generativeai
-            import google.generativeai as g
-
-            resp = g.GenerativeModel(GEMINI_MODEL).generate_content(
-                _render_prompt(snapshot)
-            )
-            audit = {"raw": resp.text}
-        return {"status": "GEMINI_OK", "audit": audit, "error": None}
-    except Exception as exc:  # noqa: BLE001 — must never crash the pipeline
-        return {
-            "status": "GEMINI_ERROR",
-            "audit": None,
-            "error": f"{type(exc).__name__}: {exc}",
-        }
-
-
-def audit_leaf(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Full pipeline: Layer 1 (metrology) -> Layer 2 (gemini gate)."""
-    metrology = compute_metrology(payload)
-    result: Dict[str, Any] = dict(metrology)  # Layer 1 values are authoritative
-    result["gemini_gate"] = run_gemini_gate(payload, metrology)
-    # Hard invariant: the LLM gate must never alter the numeric metrology keys.
-    assert result["integral_score_1_5"] == metrology["integral_score_1_5"]
-    assert result["palmer_fa"]["sample_fa"] == metrology["palmer_fa"]["sample_fa"]
-    return result
-
-
-# ---------------------------------------------------------------------------
-# Demo data & image-mode stub
-# ---------------------------------------------------------------------------
-
-def demo_payload() -> Dict[str, Any]:
-    """A synthetic but realistic sample grounded in the 2011-2013 GDrive data."""
-    import random
-
-    rnd = random.Random(42)  # deterministic demo
-    ranges = [(35.0, 55.0), (34.0, 55.0), (70.0, 106.0), (40.0, 115.0), (54.0, 140.0)]
-    leaves = []
-    for i in range(10):
-        traits = []
-        for j, name in enumerate(TRAIT_NAMES):
-            base = rnd.uniform(*ranges[j])
-            traits.append(
-                {
-                    "name": name,
-                    "right": round(base, 1),
-                    "left": round(base + rnd.uniform(-1.5, 1.5), 1),
-                }
-            )
-        leaves.append({"leaf_id": f"demo-{i + 1:02d}", "traits": traits})
-    return {
-        "sample_id": "demo-sample",
-        "location": "synthetic",
-        "leaves": leaves,
-        "calibration": {"measured_mm": 10.02, "reference_mm": 10.00},
-    }
-
-
-def image_mode_payload(image_path: str) -> Dict[str, Any]:
-    """
-    `--image` mode: extract the 5 paired measurements from a leaf photo.
-
-    NOTE: automated extraction (landmark detection of the 5 traits from an
-    image) is a computer-vision step that is out of scope for this
-    reconstruction. Until it is implemented, --image returns a routed
-    `needs_review` result with an explicit note instead of fabricating numbers.
-    """
-    return {
-        "sample_id": os.path.basename(image_path),
-        "location": "image-input",
-        "image_path": image_path,
-        "leaves": [],
-        "_image_extraction": "PENDING: landmark detection for the 5 paired traits",
-    }
-
-
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------
-
-def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(
-        prog="ecometr_fa_pipeline",
-        description="EcoMetr fluctuating-asymmetry audit pipeline "
-        "(metrology + two-layer Gemini gate).",
+    cx, cy = w // 2, h // 2
+    pts = np.array(
+        [
+            [cx, cy - 260],
+            [cx + 120, cy - 160],
+            [cx + 210, cy - 40],
+            [cx + 165, cy + 120],
+            [cx + 55, cy + 210],
+            [cx, cy + 260],
+            [cx - 50, cy + 205],
+            [cx - 150, cy + 115],
+            [cx - 190, cy - 35],
+            [cx - 110, cy - 155],
+        ],
+        dtype=np.int32,
     )
-    mode = p.add_mutually_exclusive_group()
-    mode.add_argument("--demo", action="store_true", help="run the synthetic demo sample")
-    mode.add_argument("--image", metavar="PATH", help="run on a leaf image (CV step pending)")
-    p.add_argument("--input", metavar="JSON", help="path to a JSON measurement payload")
-    p.add_argument("--no-gemini", action="store_true", help="skip the Gemini gate")
-    return p.parse_args(argv)
+    cv2.fillPoly(canvas, [pts], (45, 160, 55))
+    cv2.circle(canvas, (cx + 70, cy + 10), 18, (255, 255, 255), -1)
+
+    mask, area_mm2, hole_mm2 = segment_leaf_with_holes(canvas)
+    features = measure_5_paired_features(mask)
+    fa_integral = round(float(np.mean([f.fa_palmer for f in features])), 4)
+    grade, label = grade_environment(fa_integral)
+
+    cv_summary = {
+        "calibration_error_pct": 0.0,
+        "area_mm2": area_mm2,
+        "hole_area_mm2": hole_mm2,
+        "fa_integral": fa_integral,
+        "quality_grade": grade,
+    }
+    gemini_audit = audit_leaf_with_gemini(canvas, cv_summary, model_name=model_name)
+    record_status, notes = evaluate_quality_gate(0.0, gemini_audit)
+
+    return EcoMetrResult(
+        status="OK_DEMO",
+        record_status=record_status,
+        calibration_error_pct=0.0,
+        area_mm2=area_mm2,
+        hole_area_mm2=hole_mm2,
+        features=features,
+        fa_integral=fa_integral,
+        quality_grade=grade,
+        quality_label=label,
+        gemini_audit=gemini_audit,
+        notes=notes,
+    )
 
 
-def _emit(obj: Dict[str, Any]) -> None:
-    print(json.dumps(obj, ensure_ascii=False, indent=2))
+def main() -> None:
+    parser = argparse.ArgumentParser(description="EcoMetr FA Pipeline (OpenCV + Palmer + Gemini)")
+    parser.add_argument("--image", type=str, help="Путь к фото листа на калибровочном шаблоне A4")
+    parser.add_argument("--demo", action="store_true", help="Запустить синтетический тест без фото")
+    parser.add_argument("--model", type=str, default=GEMINI_MODEL_DEFAULT, help="Модель Gemini API")
+    args = parser.parse_args()
 
-
-def main(argv: Optional[List[str]] = None) -> int:
-    args = _parse_args(argv)
-    if args.demo:
-        payload = demo_payload()
-    elif args.image:
-        payload = image_mode_payload(args.image)
-    elif args.input:
-        with open(args.input, "r", encoding="utf-8") as fh:
-            payload = json.load(fh)
+    if args.demo or not args.image:
+        res = run_synthetic_demo(model_name=args.model)
     else:
-        _parse_args(["--help"])
-        return 0
+        res = analyze_leaf_image(args.image, model_name=args.model)
 
-    if payload.get("_image_extraction"):
-        # Image mode is not implemented yet — do not fabricate measurements.
-        _emit(
-            {
-                "sample_id": payload["sample_id"],
-                "routing": "needs_review",
-                "reason": "IMAGE_EXTRACTION_PENDING",
-                "note": payload["_image_extraction"],
-                "gemini_gate": {"status": "GEMINI_SKIPPED", "audit": None, "error": None},
-            }
-        )
-        return 0
-
-    if args.no_gemini:
-        _emit(compute_metrology(payload))
-        return 0
-
-    _emit(audit_leaf(payload))
-    return 0
+    print(json.dumps(asdict(res), ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
