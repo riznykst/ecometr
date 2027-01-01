@@ -1,69 +1,37 @@
-# BACKLOG_SYNC — GDrive ↔ GitHub ↔ Chat reconciliation
+# BACKLOG_SYNC — GDrive ↔ GitHub ↔ Chat
 
-Two-loop backlog sync for **EcoMetr** (`ecometr.com`) / module **`fa-audit-core`**.
-This file is the single record of discrepancies between the three sources of
-truth. Conflicts are **never** silently overwritten — they are logged here and
-raised as `conflict:backlog-sync` issues for user confirmation.
+Sync date: 2027-01-01. Module: `fa-audit-core` (`packages/fa-audit-core`). Labels: `module:fa-audit-core`, `layer:metrology`, `layer:gemini-gate`, `source:gdrive`, `conflict:backlog-sync`.
 
-## Sources of truth
+## Sources audited
 
-| # | Source | State (as of sync) |
-|---|--------|--------------------|
-| 1 | **Google Drive — `EcoMetr` folder** | Available only as a **local ZIP export** dated `2026-09-27` (see below). Live Drive access is **not configured** (no `rclone` / `gcloud` / Drive token). |
-| 2 | **GitHub — `riznykst/ecometr`** | Created **private**, default branch `main`. |
-| 3 | **Chat commands** | Authoritative override. Recorded decisions below. |
+| Source | State on 2027-01-01 |
+|---|---|
+| GDrive folder EcoMetr | 3 docs (plan 17:16, pitch deck 17:23, checklist 17:23), 2 copies of `ecometr_fa_pipeline.py` (17:11, 12,197 B, 329 lines; 17:20, 18,491 B, 481 lines), subfolders Хакатон / Архив / Методики (historical, untouched) |
+| GitHub riznykst/ecometr | Not found publicly (API 404); GitHub connector not connected and `gh` not logged in in this workspace — repository creation/issues pending browser or connector access |
+| Chat commands | Create repo on student account riznykst, two-contour backlog, metrology isolation invariants, deadline 2027-01-10 23:59 PST |
 
-## Chat decisions (authoritative)
+## Matrix
 
-| Decision | Value |
-|----------|-------|
-| Repository visibility | **private** (flip to public at submission) |
-| Missing GDrive sources | **Build from spec + archive, reconcile later** (do not block) |
-| Archive files | **Preserve** historical files (do not delete) |
+| Item | GDrive | GitHub | Chat | Status |
+|---|---|---|---|---|
+| Pipeline core | Newer copy 17:20 adds Gemini gate, `needs_review`, `GEMINI_SKIPPED/ERROR` | Copied to `packages/fa-audit-core/ecometr_fa_pipeline.py` locally, push pending | Isolation invariants confirmed in code | Synced locally |
+| Duplicate pipeline 17:11 | Older copy without Gemini layer | Not copied | — | Conflict/gap: duplicate in Drive, keep as history, do not delete |
+| Plan / pitch deck / checklist docs | Present, modified 17:16–17:23 | `docs/pitch_deck.md`, `docs/submission_checklist.md` placeholders | — | Gap: Google Docs connector not connected, bodies unread; verbatim sync pending |
+| Issues from GDrive tasks | Tasks inside docs unread | Prepared list below, creation pending access | Labels prescribed | Pending |
+| Calibration gate ≤1.0% | In code `MAX_CALIBRATION_ERR_PCT = 1.0`, `REJECTED_CALIBRATION` | Same | Confirmed | No conflict |
+| Gemini model/schema | `gemini-2.5-flash`, `GEMINI_RESPONSE_SCHEMA` in code | Same | Confirmed | No conflict |
 
-## GDrive archive inventory (local export `2026-09-27`)
+## Prepared issues (create once GitHub access is available)
 
-| Archive | Contents | Relevant to fa-audit-core |
-|---------|----------|---------------------------|
-| `Ecometr-…zip` (3 MB) | leaf photos; `Данные по флуктуирующей асимметрии (ФА).xlsx`; `Макет.xls.xlsx` | ✅ Palmer formula `FA=2·|П−Л|/(П+Л)`, 5 traits, 2011–2013 Kyiv data (8 sample points, mean FA ≈ 0.0484) |
-| `agrodoctor екометр ecosens-…zip` (83 MB) | 2016–2017 historical: методики ФА, презентации, заявки, APK | ✅ methodology reference (Zakharov-style 5-trait set) |
+1. `[fa-audit-core] Verbatim sync of Drive docs into docs/` — labels: module:fa-audit-core, source:gdrive, conflict:backlog-sync. Docs connector was not connected during sync; pitch deck/checklist are placeholders.
+2. `[fa-audit-core] Resolve duplicate ecometr_fa_pipeline.py in Drive (17:11 vs 17:20)` — labels: module:fa-audit-core, layer:metrology, source:gdrive, conflict:backlog-sync. Newer copy taken as canonical; older kept as history.
+3. `[fa-audit-core] Demo smoke test --demo without GEMINI_API_KEY` — labels: module:fa-audit-core, layer:metrology. Expect GEMINI_SKIPPED and full numeric result.
+4. `[fa-audit-core] Gemini gate structured-output validation` — labels: module:fa-audit-core, layer:gemini-gate. Schema conformance, GEMINI_ERROR fallback.
+5. `[fa-audit-core] Calibration gate boundary tests (1.0%)` — labels: module:fa-audit-core, layer:metrology. REJECTED_CALIBRATION + needs_review above threshold.
+6. `[fa-audit-core] Hackathon submission by 2027-01-10 23:59 PST` — labels: module:fa-audit-core, source:gdrive.
 
-## Missing GDrive sources → conflict
+## Conflicts
 
-These four current files named in the task spec are **not** in the local
-archive export. Each has a `conflict:backlog-sync` + `source:gdrive` issue.
-
-| GDrive file | Local substitute | Issue |
-|-------------|------------------|-------|
-| `EcoMetr — План фичи и подготовки к хакатону` | reconstructed task backlog (this file §Backlog) | `[pending]` |
-| `EcoMetr — Demo Pitch Deck (Gemini Hackathon)` | `docs/pitch_deck.md` (scaffold, `source:gdrive-pending`) | `[pending]` |
-| `EcoMetr — Hackathon Submission Checklist` | `docs/submission_checklist.md` (scaffold, `source:gdrive-pending`) | `[pending]` |
-| `ecometr_fa_pipeline.py` | `packages/fa-audit-core/ecometr_fa_pipeline.py` (reconstructed from spec) | `[pending]` |
-
-## Backlog (reconstructed from spec + archive)
-
-| Task | Layer | Priority | Issue |
-|------|-------|----------|-------|
-| Palmer FA computation (5 paired traits) | `layer:metrology` | P0 | `[pending]` |
-| Two-layer Gemini gate (`gemini-2.5-flash` + `GEMINI_RESPONSE_SCHEMA`) | `layer:gemini-gate` | P0 | `[pending]` |
-| Calibration gate `<= 1.0%` → `needs_review` / `REJECTED_CALIBRATION` | `layer:metrology` | P0 | `[pending]` |
-| Safe fallback `GEMINI_SKIPPED` / `GEMINI_ERROR` | `layer:gemini-gate` | P0 | `[pending]` |
-| `--image` mode: extract 5 traits from leaf photo (CV step) | `layer:metrology` | P1 | `[pending]` |
-| Reference FA dataset (2011–2013 Kyiv) as test fixture | `layer:metrology` | P1 | `[pending]` |
-| Reconcile pitch deck from GDrive | docs | P1 | `[pending]` |
-| Reconcile submission checklist from GDrive | docs | P1 | `[pending]` |
-| Grant adaptation (Horizon Europe / EU Cascade Funding) | docs | P2 | `[pending]` |
-
-## Conflict log
-
-- **`CONFLICT-001`** — the 4 current GDrive files are absent from the local
-  archive; resolved per chat decision "build from spec + archive, reconcile
-  later". The substitutes above are marked `source:gdrive-pending`.
-- No chat-superseded/closed items recorded yet.
-
-## Resolution rules
-
-1. GDrive-only tasks → create GitHub issues with `source:gdrive` + layer label.
-2. GitHub tasks that conflict/stale → mark `conflict:backlog-sync`, describe the
-   delta, do not silently overwrite.
-3. Chat-cancelled items → close / `superseded` with the reason.
+- Duplicate pipeline copies in Drive with different feature sets (see matrix). Resolution taken: newer (17:20) canonical; needs user confirmation before archiving the older copy.
+- Drive doc bodies vs repo docs: repo copies are placeholders, not verbatim — flagged, not silently presented as synced.
+- GitHub state unknown beyond public 404: a private repo may exist; verify under riznykst before creating a duplicate.

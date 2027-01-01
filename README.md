@@ -1,61 +1,20 @@
-# EcoMetr — `ecometr.com`
+# EcoMetr
 
-Biomonitoring of **Acer platanoides** (Norway maple) via **fluctuating
-asymmetry (FA)** — Palmer formula, 1–5 quality scale — with a **two-layer
-Gemini API quality gate**.
+Biomonitoring of *Acer platanoides* via fluctuating asymmetry (Palmer formula, 1–5 scale) + two-layer Gemini API quality gate. Project site: ecometr.com.
 
-> **Status:** private working repository · **Target module:** `packages/fa-audit-core`
+## Architecture
 
-## What it does
+1. **Deterministic metrology** (`packages/fa-audit-core`, layer:metrology): OpenCV homography calibration with a ≤1.0% error gate, leaf segmentation with hole subtraction, 5 paired bilateral features, Palmer FA `2*|P-L|/(P+L)`, Zakharov/Anoshkina 1–5 quality grade.
+2. **Gemini quality gate** (layer:gemini-gate): `gemini-2.5-flash` Vision + Structured Output (`GEMINI_RESPONSE_SCHEMA`) for species validation, occlusion/lighting risk, damage classification and retake advice. The LLM never overrides numeric measurements: Palmer formula, leaf/hole area, the 5 paired features and the 1–5 grade are computed only by the deterministic layer.
 
-EcoMetr measures developmental stability of maple leaves by quantifying
-fluctuating asymmetry: the random, non-directional difference between the left
-and right sides of a bilaterally symmetric leaf. High FA correlates with
-environmental stress, so FA acts as a low-cost bioindicator of habitat quality.
+Calibration error above 1.0% routes the record to `needs_review` with status `REJECTED_CALIBRATION`. Without `GEMINI_API_KEY`/`GOOGLE_API_KEY` or on SDK failure the pipeline returns `GEMINI_SKIPPED`/`GEMINI_ERROR` and still completes the numeric calculation.
 
-1. **Metrology (Layer 1)** — deterministic computation of the Palmer FA index
-   `FA_i = 2·|R−L|/(R+L)` across **5 paired traits**, aggregated to an integral
-   **1–5** quality score.
-2. **Gemini gate (Layer 2)** — optional qualitative audit via
-   `gemini-2.5-flash`. The LLM reads a snapshot and adds commentary only; it
-   **cannot** overwrite or invent the metrology numbers.
-3. **Calibration gate** — measurement error must be `<= 1.0%`, else the sample
-   is routed to `needs_review` (`REJECTED_CALIBRATION`).
+## Context
 
-## Repository layout
+Source of truth #1 is the EcoMetr folder on Google Drive (feature/hackathon plan, demo pitch deck, submission checklist, pipeline). Source of truth #2 is this repository (issues, milestones, PRs). Chat commands are the control layer. Conflicts are recorded in [BACKLOG_SYNC.md](BACKLOG_SYNC.md) and in issues labelled `conflict:backlog-sync`, never overwritten silently.
 
-```
-.
-├── README.md
-├── BACKLOG_SYNC.md            # GDrive ↔ GitHub ↔ chat reconciliation matrix
-├── docs/
-│   ├── pitch_deck.md          # demo pitch deck (sync pending — see below)
-│   └── submission_checklist.md# hackathon submission checklist (sync pending)
-├── packages/
-│   └── fa-audit-core/
-│       ├── README.md
-│       └── ecometr_fa_pipeline.py
-└── .github/
-    └── ISSUE_TEMPLATE/
-```
+Hackathon deadline orientation: 10 January 2027, 23:59 PST; afterwards adaptation for Horizon Europe / EU Cascade Funding.
 
-## Deadlines
+## Module
 
-- **Hackathon window:** prepare by **2027-01-10 23:59 PST**.
-- **Follow-up:** adaptation for grant applications (**Horizon Europe** /
-  **EU Cascade Funding**).
-
-## Source of truth
-
-1. **Google Drive — `EcoMetr` folder** (specs + backlog): `EcoMetr — План фичи
-   и подготовки к хакатону`, `EcoMetr — Demo Pitch Deck (Gemini Hackathon)`,
-   `EcoMetr — Hackathon Submission Checklist`, `ecometr_fa_pipeline.py`.
-2. **GitHub — this repository** (issues, milestones, PRs, branches, `README.md`).
-3. **Chat commands** — explicit user decisions override documents; conflicts are
-   recorded in [`BACKLOG_SYNC.md`](BACKLOG_SYNC.md) and raised as
-   `conflict:backlog-sync` issues instead of being silently overwritten.
-
-> ⚠️ **GDrive sync status:** the four current source files above are **not**
-> present in the available local Google Drive archive export (2026-09-27); the
-> pipeline was reconstructed from the technical spec and the historical FA data.
-> See [`BACKLOG_SYNC.md`](BACKLOG_SYNC.md) for the exact reconciliation matrix.
+See [packages/fa-audit-core/README.md](packages/fa-audit-core/README.md).
