@@ -22,6 +22,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
+import gemini_schema
+
 
 # ---------------------------------------------------------------------------
 # Configuration & Constants
@@ -81,6 +83,8 @@ class GeminiAuditResult:
     damage_type: str
     field_advice: str
     confidence: float
+    schema_valid: Optional[bool] = None
+    schema_validation_mode: Optional[str] = None  # "jsonschema" | "fallback"
 
 
 @dataclass
@@ -318,10 +322,27 @@ def audit_leaf_with_gemini(
             ),
         )
 
-        payload = json.loads(response.text)
+        text = gemini_schema.strip_markdown_fence(response.text)
+        payload = json.loads(text)
+        schema_ok, schema_err = gemini_schema.validate_gemini_response(payload)
+        mode = "jsonschema" if gemini_schema.jsonschema_available() else "fallback"
+
         occlusion = payload.get("occlusion_risk", "unknown")
         if occlusion not in ("low", "medium", "high"):
             occlusion = "unknown"
+
+        if not schema_ok:
+            return GeminiAuditResult(
+                status="GEMINI_ERROR",
+                model=model_name,
+                species_match=None,
+                occlusion_risk="unknown",
+                damage_type="error",
+                field_advice=f"Ответ Gemini не прошёл валидацию схемы: {schema_err}. Запись требует проверки.",
+                confidence=0.0,
+                schema_valid=False,
+                schema_validation_mode=mode,
+            )
 
         return GeminiAuditResult(
             status="OK",
@@ -331,6 +352,8 @@ def audit_leaf_with_gemini(
             damage_type=str(payload.get("damage_type", "unknown")),
             field_advice=str(payload.get("field_advice", "")),
             confidence=round(float(payload.get("confidence", 0.0)), 3),
+            schema_valid=True,
+            schema_validation_mode=mode,
         )
     except Exception as exc:
         return GeminiAuditResult(
@@ -361,6 +384,8 @@ def evaluate_quality_gate(
         reasons.append("вид не подтверждён как Acer platanoides")
     if gemini_audit.occlusion_risk == "high":
         reasons.append("высокий риск перекрытия/брака съёмки по данным Gemini")
+    if gemini_audit.schema_valid is False:
+        reasons.append("ответ Gemini не прошёл валидацию схемы")
 
     if reasons:
         advice = gemini_audit.field_advice or "Повторите съёмку на ровном шаблоне A4 при рассеянном свете."
