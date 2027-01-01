@@ -1,0 +1,5 @@
+# fa-audit-core runtime dependencies (verified on local DSH env 2027-01-01)
+numpy==2.2.6
+opencv-python==5.0.0
+# Gemini quality gate (layer:gemini-gate) — optional at runtime; required for issue #8
+google-genai>=1.0.0
