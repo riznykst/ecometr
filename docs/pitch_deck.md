@@ -1,7 +1,45 @@
-# EcoMetr — Demo Pitch Deck (Gemini Hackathon)
+# EcoMetr — Demo Pitch Deck (Gemini New Year Hackathon)
 
-Synchronised extract from Google Drive: «EcoMetr — Demo Pitch Deck (Gemini Hackathon)» (modified 2027-01-01 17:23 Europe/Berlin).
+Синхронизировано дословно из Google Drive «EcoMetr — Demo Pitch Deck (Gemini Hackathon)» 2027-01-01, с исправлениями по аудиту P0 (`P0_AUDIT_2027-01-01.md`). Исправления помечены **[P0]**.
 
-> Status: pending verbatim sync. The Google Docs connector is not connected in this workspace, so the document body could not be read during the 2027-01-01 sync. Do not treat the outline below as the deck text; replace it with the Drive content once access is available. Tracked in BACKLOG_SYNC.md as a sync conflict/gap.
+## 1. Суть проекта
+EcoMetr (ecometr.com) — платформа гражданской науки и школьного экологического биомониторинга на базе Firebase. В основе лежит оценка флуктуирующей асимметрии (ФА) листьев Acer platanoides (клён остролистный) по формуле Ричарда Палмера и 5-балльной шкале качества среды (Захаров / Аношкина и др.).
 
-Known from project context: biomonitoring of *Acer platanoides* via fluctuating asymmetry (Palmer formula, 1–5 Zakharov/Anoshkina scale), deterministic OpenCV metrology with ≤1.0% calibration gate, plus a two-layer Gemini API quality gate (`gemini-2.5-flash`, structured output) that never overrides numeric measurements.
+**[P0] Пороги шкалы 1–5 (из кода `QUALITY_GRADES`, источник в документах ранее отсутствовал):**
+
+| Интегральный ФА | Балл | Подпись |
+|---|---|---|
+| ≤ 0.055 | 1 | Чисто (норма) |
+| ≤ 0.060 | 2 | Незначительные отклонения |
+| ≤ 0.065 | 3 | Средний уровень загрязнения |
+| ≤ 0.070 | 4 | Загрязнено / существенно нарушено |
+| > 0.070 | 5 | Очень грязно (критический уровень) |
+
+## 2. Проблема и решение
+* Проблема: ручные измерения штангенциркулем трудоёмки, подвержены ошибкам и не масштабируются в школах/сообществах, а наивные LLM-решения склонны «галлюцинировать» числа и занижать/завышать баллы загрязнения.
+* Решение: двухслойная архитектура в ecometr_fa_pipeline.py:
+   1. Детерминированная метрология (OpenCV + Палмер): выпрямление шаблона A4 по гомографии (cv2.findHomography), порог калибровки <= 1.0%, сегментация листа с вычитанием отверстий/повреждений, 5 парных признаков и расчёт интегрального ФА. **[P0] 5 признаков — аппроксимация ширин маски на 5 уровнях высоты листа (20/35/50/65/80%), по аналогии с исторической схемой, не сама историческая схема.**
+   2. Семантический аудит и Quality Gate (Gemini API Vision + Structured Output): модель gemini-2.5-flash проверяет соответствие виду Acer platanoides, риск перекрытий/тени (low/medium/high), тип повреждений и даёт подсказку по пересъёмке, но никогда не перезаписывает числовые метрики.
+
+**[P0] Честное поведение гейтов (факт кода, проверено аудитом):**
+- Калибровка `> 1.0%` **не блокирует подсчёт**: метрики считаются, запись помечается `status=REJECTED_CALIBRATION`, `record_status=needs_review`. Ровно 1.0% проходит (`accepted`), 1.001% — уже `needs_review`.
+- Без `GEMINI_API_KEY`/`GOOGLE_API_KEY` или без SDK: `gemini_audit.status=GEMINI_SKIPPED`, при ошибке вызова — `GEMINI_ERROR`; числовой расчёт не падает. **Семантическая проверка в этих случаях не проводилась** — запись нельзя описывать как прошедшую оба слоя; исправление `notes`/статуса запланировано в коде, документы фиксируют факт.
+- Шаблон A4 не найден: сейчас код возвращает исходный кадр и `calibration_error_pct=0.0` → `accepted`. **[P0] Планируемый отказ `TEMPLATE_NOT_FOUND` → `needs_review`/`REJECTED_CALIBRATION` ещё не реализован**, в демо не обещать как готовый.
+- `calibration_error_pct` в коде — отклонение соотношения сторон найденного четырёхугольника от A4, а не погрешность по калибровочному маркеру.
+- `species_match=false` или `occlusion_risk=high` → `needs_review`; `occlusion_risk=medium` → `accepted`.
+
+**[P0] Статусы:** `status`: `OK` / `OK_DEMO` (синтетическое демо) / `REJECTED_CALIBRATION`; `record_status`: `accepted` / `needs_review`; `gemini_audit.status`: `OK` / `GEMINI_SKIPPED` / `GEMINI_ERROR`. Фолбэк-значения вне схемы: `species_match=null`, `occlusion_risk=unknown`, `damage_type=not_evaluated` (SKIPPED) / `error` (ERROR), `confidence=0.0`.
+
+**[P0] Схема `GEMINI_RESPONSE_SCHEMA`:** `species_match` (boolean), `occlusion_risk` (enum low/medium/high), `damage_type` (string; список none/necrosis/pests/mechanical/mixed задан только в промпте, в схеме enum нет), `field_advice` (string), `confidence` (number; диапазон 0–1 в схеме не ограничен). Все 5 полей required.
+
+## 3. Демо-сценарий (60–90 секунд)
+1. Показываем калибровочный лист A4 с листом Acer platanoides и эталонный прогон python ecometr_fa_pipeline.py --demo.
+2. Демонстрируем жёсткий отказ при ошибке калибровки > 1.0% (REJECTED_CALIBRATION / needs_review). **[P0] Формулировка для демо: «запись отклоняется гейтом и уходит в needs_review», не «подсчёт заблокирован».**
+3. Демонстрируем структурированный аудит Gemini (species_match, occlusion_risk, damage_type, field_advice, confidence) и перевод записи в needs_review при браке съёмки.
+4. Показываем карту/ленту точек в экосистеме EcoMetr и офлайн-очередь для синхронизации в Firebase.
+
+**[P0] Недостающие артефакты демо:** `requirements.txt`, 3 тестовых фото + эталонные демо-JSON, видео-демо, печатный шаблон A4, манифест датасета.
+
+## 4. Ценность для участников и грантов
+* Школы и граждане (Фленсбург / Шлезвиг-Гольштейн): воспроизводимые полевые протоколы с защитой от брака на месте.
+* Наука и заявки (Horizon Europe / EU Cascade Funding): прозрачное разделение измеримого сигнала и семантического контроля качества.
