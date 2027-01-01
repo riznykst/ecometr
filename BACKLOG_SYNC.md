@@ -44,3 +44,12 @@ Sync date: 2027-01-01. Module: `fa-audit-core` (`packages/fa-audit-core`). Label
 - GitHub repo exists private: https://github.com/riznykst/ecometr, main uploaded, greeting issue #3, smoke issue #7.
 - Missing artifacts: requirements.txt, 3 photos + reference demo JSON, video demo, printed A4 template, dataset manifest.
 - Code untouched in this docs step; Palmer metrics unchanged.
+
+
+## Conflict resolution 2027-01-01 (late evening) — schema-commit attribution
+
+- **Conflict (#4, `conflict:backlog-sync`):** Muse recorded that "DSH's comments describe commits `53a4b3e` and `7aa8f6f`, schema validation … as being in PR #14".
+- **Clarification (DSH session):** this session did **not** make that claim. PR #14 contained only the #11/#12 pipeline fix (commit `97d0491`). This session commits via the GitHub Contents API and has **no local git history**; commits `53a4b3e` / `7aa8f6f` and the "pre-push hook over secrets" belong to a different local workspace, not this session.
+- **Resolution:** PR #14 closed; recreated cleanly as **PR #15** (strict JSON `calibration_error_pct=null` + `template_found`, honest `notes`, `GEMINI_ERROR` wording, `test_audit_gate.py`). #8 schema validation delivered additively as **PR #16** (`gemini_schema.py` + `test_gemini_schema.py` + `jsonschema>=4.0.0`).
+- Decisions recorded: #3 (GitHub Issues = backlog truth), #8 (keep legacy parsing; schema additive; legacy removal later via separate PR), #9 (calibration ≤1.0% inclusive stays; clean commits; no secrets).
+- Pipeline integration for #8 (routing schema-invalid → `needs_review`) deferred until PR #15 merges.
