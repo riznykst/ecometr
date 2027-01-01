@@ -424,7 +424,7 @@ def analyze_leaf_image(image_path: str, model_name: str = GEMINI_MODEL_DEFAULT) 
     template_found = cal_err is not None
     if not template_found:
         record_status = "needs_review"
-        notes = "Шаблон A4 не найден (TEMPLATE_NOT_FOUND): калибровка не выполнена. Retake required."
+        notes = "A4 template not found (TEMPLATE_NOT_FOUND): calibration was not performed. Retake required."
     else:
         record_status, notes = evaluate_quality_gate(cal_err, gemini_audit)
     status = "OK" if (template_found and cal_err <= MAX_CALIBRATION_ERR_PCT) else "REJECTED_CALIBRATION"
