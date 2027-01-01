@@ -239,11 +239,11 @@ def measure_5_paired_features(mask: np.ndarray, px_per_mm: float = PX_PER_MM) ->
 
     fractions = [0.20, 0.35, 0.50, 0.65, 0.80]
     names = [
-        "1. Ширина половины листа (верхняя зона)",
-        "2. Расстояние до края (средне-верхняя зона)",
-        "3. Ширина половины листа (центральная зона)",
-        "4. Расстояние между основаниями лопастей",
-        "5. Ширина половины листа (базальная зона)",
+        "1. Half-leaf width (upper zone)",
+        "2. Distance to the edge (mid-upper zone)",
+        "3. Half-leaf width (central zone)",
+        "4. Distance between lobe bases",
+        "5. Half-leaf width (basal zone)",
     ]
 
     features: List[FeatureMeasurement] = []
@@ -285,7 +285,7 @@ def audit_leaf_with_gemini(
             species_match=None,
             occlusion_risk="unknown",
             damage_type="not_evaluated",
-            field_advice="Задайте GEMINI_API_KEY для семантического аудита вида, перекрытий и повреждений.",
+            field_advice="Set GEMINI_API_KEY for the semantic audit of species, occlusion and damage.",
             confidence=0.0,
         )
 
@@ -295,18 +295,18 @@ def audit_leaf_with_gemini(
 
         ok, encoded = cv2.imencode(".jpg", image_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
         if not ok:
-            raise RuntimeError("Не удалось закодировать изображение в JPEG для Gemini API.")
+            raise RuntimeError("Failed to encode the image as JPEG for the Gemini API.")
 
         client = genai.Client(api_key=api_key)
         prompt = (
-            "Ты научный ассистент EcoMetr для биомониторинга по листьям Acer platanoides. "
-            "Оцени снимок по строгой схеме: "
-            "1) species_match — похоже ли на Acer platanoides; "
-            "2) occlusion_risk — риск перекрытия пальцами/тенью/мусором/перспективой (low/medium/high); "
-            "3) damage_type — краткая классификация повреждений (none, necrosis, pests, mechanical, mixed); "
-            "4) field_advice — короткая практическая подсказка по пересъёмке на русском; "
-            "5) confidence — уверенность от 0.0 до 1.0. "
-            f"Справочные CV-метрики (не пересчитывай их): {json.dumps(cv_metrics, ensure_ascii=False)}"
+            "You are an EcoMetr research assistant for biomonitoring with Acer platanoides leaves. "
+            "Assess the photo against a strict schema: "
+            "1) species_match — does it look like Acer platanoides; "
+            "2) occlusion_risk — risk of occlusion by fingers/shadow/debris/perspective (low/medium/high); "
+            "3) damage_type — brief damage classification (none, necrosis, pests, mechanical, mixed); "
+            "4) field_advice — a short practical retake tip in English; "
+            "5) confidence — confidence from 0.0 to 1.0. "
+            f"Reference CV metrics (do not recalculate them): {json.dumps(cv_metrics, ensure_ascii=False)}"
         )
 
         response = client.models.generate_content(
@@ -338,7 +338,7 @@ def audit_leaf_with_gemini(
                 species_match=None,
                 occlusion_risk="unknown",
                 damage_type="error",
-                field_advice=f"Ответ Gemini не прошёл валидацию схемы: {schema_err}. Запись требует проверки.",
+                field_advice=f"Gemini response failed schema validation: {schema_err}. The record needs review.",
                 confidence=0.0,
                 schema_valid=False,
                 schema_validation_mode=mode,
@@ -362,7 +362,7 @@ def audit_leaf_with_gemini(
             species_match=None,
             occlusion_risk="unknown",
             damage_type="error",
-            field_advice=f"Ошибка вызова Gemini API: {exc}. Семантическая проверка не выполнена.",
+            field_advice=f"Gemini API call error: {exc}. Semantic check was not run.",
             confidence=0.0,
         )
 
@@ -378,23 +378,23 @@ def evaluate_quality_gate(
     reasons: List[str] = []
     if calibration_error_pct > MAX_CALIBRATION_ERR_PCT:
         reasons.append(
-            f"погрешность калибровки {calibration_error_pct}% > {MAX_CALIBRATION_ERR_PCT}%"
+            f"calibration error {calibration_error_pct}% > {MAX_CALIBRATION_ERR_PCT}%"
         )
     if gemini_audit.species_match is False:
-        reasons.append("вид не подтверждён как Acer platanoides")
+        reasons.append("species not confirmed as Acer platanoides")
     if gemini_audit.occlusion_risk == "high":
-        reasons.append("высокий риск перекрытия/брака съёмки по данным Gemini")
+        reasons.append("high occlusion/shooting-defect risk according to Gemini")
     if gemini_audit.schema_valid is False:
-        reasons.append("ответ Gemini не прошёл валидацию схемы")
+        reasons.append("Gemini response failed schema validation")
 
     if reasons:
-        advice = gemini_audit.field_advice or "Повторите съёмку на ровном шаблоне A4 при рассеянном свете."
-        return "needs_review", f"Требуется пересъёмка ({'; '.join(reasons)}). Совет: {advice}"
+        advice = gemini_audit.field_advice or "Retake the photo on a flat A4 template in diffuse light."
+        return "needs_review", f"Retake required ({'; '.join(reasons)}). Advice: {advice}"
 
     if gemini_audit.status == "OK":
-        return "accepted", "Замер прошёл метрологическую и семантическую проверку."
+        return "accepted", "The measurement passed the metrology and semantic checks."
     return "accepted", (
-        "Замер прошёл метрологическую проверку; семантическая проверка Gemini не проводилась "
+        "The measurement passed the metrology check; the Gemini semantic check was not run "
         f"(gemini_audit.status = {gemini_audit.status})."
     )
 
@@ -405,7 +405,7 @@ def evaluate_quality_gate(
 def analyze_leaf_image(image_path: str, model_name: str = GEMINI_MODEL_DEFAULT) -> EcoMetrResult:
     image = cv2.imread(image_path)
     if image is None:
-        raise FileNotFoundError(f"Не удалось открыть изображение: {image_path}")
+        raise FileNotFoundError(f"Failed to open image: {image_path}")
 
     rectified, cal_err = detect_and_rectify_template(image)
     mask, area_mm2, hole_mm2 = segment_leaf_with_holes(rectified)
@@ -424,7 +424,7 @@ def analyze_leaf_image(image_path: str, model_name: str = GEMINI_MODEL_DEFAULT) 
     template_found = cal_err is not None
     if not template_found:
         record_status = "needs_review"
-        notes = "Шаблон A4 не найден (TEMPLATE_NOT_FOUND): калибровка не выполнена. Требуется пересъёмка."
+        notes = "Шаблон A4 не найден (TEMPLATE_NOT_FOUND): калибровка не выполнена. Retake required."
     else:
         record_status, notes = evaluate_quality_gate(cal_err, gemini_audit)
     status = "OK" if (template_found and cal_err <= MAX_CALIBRATION_ERR_PCT) else "REJECTED_CALIBRATION"
@@ -501,9 +501,9 @@ def run_synthetic_demo(model_name: str = GEMINI_MODEL_DEFAULT) -> EcoMetrResult:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="EcoMetr FA Pipeline (OpenCV + Palmer + Gemini)")
-    parser.add_argument("--image", type=str, help="Путь к фото листа на калибровочном шаблоне A4")
-    parser.add_argument("--demo", action="store_true", help="Запустить синтетический тест без фото")
-    parser.add_argument("--model", type=str, default=GEMINI_MODEL_DEFAULT, help="Модель Gemini API")
+    parser.add_argument("--image", type=str, help="Path to a photo of a leaf on the A4 calibration template")
+    parser.add_argument("--demo", action="store_true", help="Run a synthetic test without a photo")
+    parser.add_argument("--model", type=str, default=GEMINI_MODEL_DEFAULT, help="Gemini API model")
     args = parser.parse_args()
 
     if args.demo or not args.image:
