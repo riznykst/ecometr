@@ -42,6 +42,16 @@ def strip_markdown_fence(text: str) -> str:
     return t
 
 
+def jsonschema_available() -> bool:
+    """Whether the `jsonschema` library is importable (full validation)."""
+    try:
+        import jsonschema  # noqa: F401
+
+        return True
+    except Exception:
+        return False
+
+
 def validate_gemini_response(payload: Any) -> Tuple[bool, Optional[str]]:
     """Validate a parsed Gemini response against GEMINI_RESPONSE_JSON_SCHEMA.
 
